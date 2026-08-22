@@ -29,8 +29,12 @@ Desktop app for **2× / 4×** image upscaling. AI uses Real-ESRGAN via a bundled
 ```bash
 npm install
 npm run setup:runtime   # downloads sidecar + model weights (~70–100 MB)
-npm run tauri dev
+npm run tauri:dev
 ```
+
+### Running multiple Tauri apps
+
+Each app needs its own dev port. This project uses **1430** (Vite) and **1431** (HMR) via [`.env`](.env). To avoid clashes with another Tauri app on 1420, change `VITE_DEV_PORT` in `.env` and set the same port in `src-tauri/tauri.conf.json` → `build.devUrl`.
 
 Release build:
 
