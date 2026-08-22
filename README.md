@@ -57,3 +57,11 @@ App source in this repository is for the Tauri/React wrapper.
 
 - Real-ESRGAN models: [xinntao/Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (BSD-3-Clause)
 - Sidecar is the maintained NCNN build [upscayl/upscayl-ncnn](https://github.com/upscayl/upscayl-ncnn) (`upscayl-bin`, AGPL-3.0), a Real-ESRGAN-ncnn-vulkan fork with native Apple Silicon + MoltenVK
+
+
+## Publish flow:
+
+- Bump version in package.json, src-tauri/tauri.conf.json, and src-tauri/Cargo.toml
+- Commit, tag: git tag v0.1.1 && git push origin v0.1.1
+- CI builds → draft release with the Windows .exe (and macOS .dmg)
+- Publish the release; users download and run the installer
