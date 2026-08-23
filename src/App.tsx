@@ -10,6 +10,7 @@ type Mode = "photo" | "anime" | "standard";
 type Scale = 2 | 4;
 type ResizeFilter = "lanczos" | "bicubic";
 type JobStatus = "queued" | "running" | "done" | "error";
+type GpuProbe = "checking" | "available" | "unavailable" | "error";
 
 interface Job {
   path: string;
@@ -21,6 +22,12 @@ interface Job {
 interface ProgressPayload {
   inputPath: string;
   status: string;
+  message: string;
+}
+
+interface GpuStatus {
+  available: boolean;
+  deviceName: string | null;
   message: string;
 }
 
@@ -46,10 +53,13 @@ function App() {
   const [mode, setMode] = useState<Mode>("photo");
   const [filter, setFilter] = useState<ResizeFilter>("lanczos");
   const [reduceJpeg, setReduceJpeg] = useState(true);
+  const [forceCpu, setForceCpu] = useState(false);
   const [outputDir, setOutputDir] = useState("");
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [gpuProbe, setGpuProbe] = useState<GpuProbe>("checking");
+  const [gpuLabel, setGpuLabel] = useState("Checking GPU…");
 
   const addPaths = useCallback((paths: string[]) => {
     const images = paths.filter(isImagePath);
@@ -63,6 +73,30 @@ function App() {
     });
     setOutputDir((current) => current || parentDir(images[0]));
     setError(null);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const status = await invoke<GpuStatus>("check_gpu_support");
+        if (cancelled) return;
+        if (status.available) {
+          setGpuProbe("available");
+          setGpuLabel(status.deviceName ? `GPU: ${status.deviceName}` : "GPU: available");
+        } else {
+          setGpuProbe("unavailable");
+          setGpuLabel(status.message || "GPU: not available");
+        }
+      } catch (e) {
+        if (cancelled) return;
+        setGpuProbe("error");
+        setGpuLabel(typeof e === "string" ? e : "GPU: check failed");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -96,6 +130,7 @@ function App() {
   }, [addPaths]);
 
   const canRun = jobs.length > 0 && !!outputDir && !busy;
+  const aiMode = mode !== "standard";
 
   const summary = useMemo(() => {
     const done = jobs.filter((j) => j.status === "done").length;
@@ -136,6 +171,7 @@ function App() {
             mode,
             reduceJpegArtifacts: reduceJpeg,
             resizeFilter: filter,
+            forceCpu: aiMode && forceCpu,
           },
         });
         setJobs((prev) =>
@@ -163,6 +199,10 @@ function App() {
       <header>
         <h1>Image Upscaler</h1>
         <p className="subtitle">Local Real-ESRGAN · 2× / 4×</p>
+        <p className={`gpu-status ${gpuProbe}`} title={gpuLabel}>
+          <span className="gpu-dot" aria-hidden />
+          <span>{gpuLabel}</span>
+        </p>
       </header>
 
       <button
@@ -212,15 +252,26 @@ function App() {
             <option value="bicubic">Bicubic</option>
           </select>
         ) : (
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={reduceJpeg}
-              disabled={busy || mode !== "photo"}
-              onChange={(e) => setReduceJpeg(e.target.checked)}
-            />
-            Reduce JPEG artifacts
-          </label>
+          <>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={reduceJpeg}
+                disabled={busy || mode !== "photo"}
+                onChange={(e) => setReduceJpeg(e.target.checked)}
+              />
+              Reduce JPEG artifacts
+            </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={forceCpu}
+                disabled={busy}
+                onChange={(e) => setForceCpu(e.target.checked)}
+              />
+              Force CPU (ONNX)
+            </label>
+          </>
         )}
       </section>
 

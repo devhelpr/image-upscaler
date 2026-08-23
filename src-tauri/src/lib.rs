@@ -1,5 +1,6 @@
 mod engine;
 
+use engine::gpu::{probe_gpu, GpuStatus};
 use engine::paths::ensure_parent;
 use engine::resize::resize_file;
 use engine::sidecar::run_ai_upscale;
@@ -53,13 +54,18 @@ async fn upscale_image(
     Ok(result)
 }
 
+#[tauri::command]
+async fn check_gpu_support(app: tauri::AppHandle) -> Result<GpuStatus, String> {
+    Ok(probe_gpu(&app).await)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
-        .invoke_handler(tauri::generate_handler![upscale_image])
+        .invoke_handler(tauri::generate_handler![upscale_image, check_gpu_support])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

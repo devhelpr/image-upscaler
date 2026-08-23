@@ -24,6 +24,9 @@ pub struct UpscaleRequest {
     pub mode: UpscaleMode,
     pub reduce_jpeg_artifacts: bool,
     pub resize_filter: ResizeFilter,
+    /// Skip the NCNN/Vulkan sidecar and run ONNX Real-ESRGAN on CPU.
+    #[serde(default)]
+    pub force_cpu: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

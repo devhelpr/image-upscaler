@@ -51,10 +51,10 @@ CI builds the same artifacts on tag `v*` (see `.github/workflows/release.yml`).
 ## GPU / CPU fallback
 
 1. **GPU** — NCNN/Vulkan (or Metal via MoltenVK) sidecar  
-2. **CPU AI** — ONNX Runtime Real-ESRGAN if GPU init fails (slower, still AI quality)  
+2. **CPU AI** — ONNX Runtime Real-ESRGAN if GPU init fails, or when **Force CPU** is enabled  
 3. **Lanczos** — last resort if the ONNX models are missing or inference fails  
 
-Progress messages show which path ran (`ONNX CPU` / `Lanczos CPU`).
+The UI shows a GPU status line (probed at startup via a tiny sidecar run) and a **Force CPU (ONNX)** checkbox in AI modes.
 
 ## License notes
 

@@ -21,9 +21,17 @@ pub async fn run_ai_upscale(
     let models = model_dir(app)?;
     let model_name = request.ai_model_name();
     let scale = request.scale.to_string();
-    let input_str = input.to_string_lossy().to_string();
     let output_str = output.to_string_lossy().to_string();
-    let models_str = models.to_string_lossy().to_string();
+
+    if request.force_cpu {
+        emit(
+            app,
+            &request.input_path,
+            "running",
+            format!("AI upscale on CPU ({model_name}, {scale}×)…"),
+        );
+        return run_cpu_path(app, request, &models, &output, &output_str, true).await;
+    }
 
     emit(
         app,
@@ -31,6 +39,9 @@ pub async fn run_ai_upscale(
         "running",
         format!("AI upscale ({model_name}, {scale}×)…"),
     );
+
+    let input_str = input.to_string_lossy().to_string();
+    let models_str = models.to_string_lossy().to_string();
 
     let sidecar = app
         .shell()
@@ -106,8 +117,7 @@ pub async fn run_ai_upscale(
         return Ok(output_str);
     }
 
-    let gpu_failed = is_gpu_error(&stderr, &stdout);
-    if !gpu_failed {
+    if !is_gpu_error(&stderr, &stdout) {
         return Err(map_upscale_error(&stderr, &stdout));
     }
 
@@ -118,8 +128,29 @@ pub async fn run_ai_upscale(
         "running",
         "GPU unavailable — falling back to ONNX CPU (Real-ESRGAN)…",
     );
+    run_cpu_path(app, request, &models, &output, &output_str, false).await
+}
 
-    let models_dir = models.clone();
+async fn run_cpu_path(
+    app: &tauri::AppHandle,
+    request: &UpscaleRequest,
+    models: &std::path::Path,
+    output: &std::path::Path,
+    output_str: &str,
+    forced: bool,
+) -> Result<String, String> {
+    emit(
+        app,
+        &request.input_path,
+        "running",
+        if forced {
+            "Forced CPU — ONNX Real-ESRGAN…"
+        } else {
+            "Running ONNX Real-ESRGAN on CPU…"
+        },
+    );
+
+    let models_dir = models.to_path_buf();
     let req = request.clone();
     let onnx_result = tauri::async_runtime::spawn_blocking(move || run_onnx_cpu(&models_dir, &req))
         .await
@@ -143,7 +174,7 @@ pub async fn run_ai_upscale(
                 format!("ONNX CPU failed ({onnx_err}) — falling back to Lanczos…"),
             );
             let input_path = request.input_path.clone();
-            let output_path = output.clone();
+            let output_path = output.to_path_buf();
             let scale = request.scale;
             tauri::async_runtime::spawn_blocking(move || {
                 resize_file(
@@ -162,7 +193,7 @@ pub async fn run_ai_upscale(
                 "done",
                 format!("Saved {} (Lanczos CPU)", output.display()),
             );
-            Ok(output_str)
+            Ok(output_str.to_string())
         }
     }
 }
@@ -178,16 +209,20 @@ fn emit(app: &tauri::AppHandle, input_path: &str, status: &str, message: impl In
     );
 }
 
-fn is_gpu_error(stderr: &str, stdout: &str) -> bool {
+pub fn is_gpu_error(stderr: &str, stdout: &str) -> bool {
     let combined = format!("{stderr}\n{stdout}").to_lowercase();
-    combined.contains("vulkan")
-        || combined.contains("vkcreate")
-        || combined.contains("vk_")
-        || combined.contains("failed to create gpu")
-        || combined.contains("no vulkan")
-        || combined.contains("moltenvk")
+    // Match concrete init failures only — bare "vulkan"/"moltenvk" can appear in
+    // healthy MoltenVK logs and would falsely mark GPU as unavailable.
+    combined.contains("failed to create gpu")
+        || combined.contains("invalid gpu device")
         || combined.contains("invalid gpu")
-        || combined.contains("gpu device")
+        || combined.contains("vkcreateinstance failed")
+        || combined.contains("vkcreatedevice failed")
+        || combined.contains("no vulkan")
+        || combined.contains("cannot find a compatible vulkan")
+        || combined.contains("errorkernel")
+        || combined.contains("vk_error_incompatible_driver")
+        || combined.contains("vk_error_initialization_failed")
 }
 
 fn map_upscale_error(stderr: &str, stdout: &str) -> String {

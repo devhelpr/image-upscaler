@@ -48,6 +48,47 @@ header h1 {
   font-size: 0.85rem;
 }
 
+.gpu-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 10px 0 0;
+  color: #9aa3b5;
+  font-size: 0.8rem;
+}
+
+.gpu-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #6b7280;
+  flex-shrink: 0;
+}
+
+.gpu-status.checking .gpu-dot {
+  background: #9aa3b5;
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.gpu-status.available .gpu-dot {
+  background: #34d399;
+}
+
+.gpu-status.unavailable .gpu-dot,
+.gpu-status.error .gpu-dot {
+  background: #f87171;
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
 .dropzone {
   display: flex;
   flex-direction: column;
