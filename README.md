@@ -67,6 +67,9 @@ App source in this repository is for the Tauri/React wrapper.
 ## Publish flow:
 
 - Bump version in package.json, src-tauri/tauri.conf.json, and src-tauri/Cargo.toml
+- update package-lock.json and cargo.lock : 
+  - npm install
+  - npm run tauri:dev  
 - Commit, tag: git tag v0.1.1 && git push origin v0.1.1
 - CI builds → draft release with the Windows .exe (and macOS .dmg)
 - Publish the release; users download and run the installer
