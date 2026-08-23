@@ -1,6 +1,6 @@
 # Image Upscaler
 
-Desktop app for **2× / 4×** image upscaling. AI uses Real-ESRGAN via a bundled NCNN/Vulkan sidecar (no Python or CUDA). Standard mode uses Lanczos or Bicubic in Rust.
+Desktop app for **2× / 4×** image upscaling. AI uses Real-ESRGAN via a bundled NCNN/Vulkan sidecar (no Python or CUDA). If the GPU path fails, it falls back to **ONNX Runtime on CPU**. Standard mode uses Lanczos or Bicubic in Rust.
 
 | Platform | Package |
 | --- | --- |
@@ -15,6 +15,7 @@ Desktop app for **2× / 4×** image upscaling. AI uses Real-ESRGAN via a bundled
 - **Standard resize** (Lanczos / Bicubic)
 - Optional JPEG artifact reduction (Photo mode)
 - GPU tiling (`-t 0` auto)
+- CPU AI fallback via ONNX Runtime
 - Fully offline
 
 ## Prerequisites
@@ -22,13 +23,13 @@ Desktop app for **2× / 4×** image upscaling. AI uses Real-ESRGAN via a bundled
 - Node.js 22+
 - Rust (stable)
 - On macOS: Xcode command-line tools
-- GPU with Vulkan (Windows) or Metal (macOS)
+- GPU with Vulkan (Windows) or Metal (macOS) recommended; AI mode falls back to ONNX CPU if GPU init fails
 
 ## Setup
 
 ```bash
 npm install
-npm run setup:runtime   # downloads sidecar + model weights (~70–100 MB)
+npm run setup:runtime   # downloads sidecar + NCNN + ONNX models (~150–200 MB)
 npm run tauri:dev
 ```
 
@@ -47,9 +48,13 @@ npm run tauri build
 
 CI builds the same artifacts on tag `v*` (see `.github/workflows/release.yml`).
 
-## GPU errors
+## GPU / CPU fallback
 
-If upscaling fails with a Vulkan/Metal message, update GPU drivers. This MVP has no CPU fallback.
+1. **GPU** — NCNN/Vulkan (or Metal via MoltenVK) sidecar  
+2. **CPU AI** — ONNX Runtime Real-ESRGAN if GPU init fails (slower, still AI quality)  
+3. **Lanczos** — last resort if the ONNX models are missing or inference fails  
+
+Progress messages show which path ran (`ONNX CPU` / `Lanczos CPU`).
 
 ## License notes
 
@@ -57,7 +62,7 @@ App source in this repository is for the Tauri/React wrapper.
 
 - Real-ESRGAN models: [xinntao/Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (BSD-3-Clause)
 - Sidecar is the maintained NCNN build [upscayl/upscayl-ncnn](https://github.com/upscayl/upscayl-ncnn) (`upscayl-bin`, AGPL-3.0), a Real-ESRGAN-ncnn-vulkan fork with native Apple Silicon + MoltenVK
-
+- ONNX CPU models: photo [`bukuroo/RealESRGAN-ONNX`](https://huggingface.co/bukuroo/RealESRGAN-ONNX), anime [`RekluzLabs/realesrgan_anime6b.onnx`](https://huggingface.co/RekluzLabs/realesrgan_anime6b.onnx)
 
 ## Publish flow:
 

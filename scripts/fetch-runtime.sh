@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Download the Real-ESRGAN NCNN sidecar and model weights.
+# Download the Real-ESRGAN NCNN sidecar, NCNN weights, and ONNX CPU models.
 # Used for local setup and CI. Binaries/models are gitignored.
 set -euo pipefail
 
@@ -121,6 +121,24 @@ if [[ "$need_models" -eq 1 ]]; then
   echo "Installed models in $MODEL_DIR"
 else
   echo "Models already present in $MODEL_DIR"
+fi
+
+# --- ONNX models (CPU fallback via ONNX Runtime) ---
+ONNX_X4PLUS_URL="${ONNX_X4PLUS_URL:-https://huggingface.co/bukuroo/RealESRGAN-ONNX/resolve/main/real-esrgan-x4plus-128.onnx}"
+ONNX_ANIME_URL="${ONNX_ANIME_URL:-https://huggingface.co/RekluzLabs/realesrgan_anime6b.onnx/resolve/main/realesrgan_anime6b.onnx}"
+
+if [[ ! -f "$MODEL_DIR/realesrgan-x4plus.onnx" ]]; then
+  download "$ONNX_X4PLUS_URL" "$MODEL_DIR/realesrgan-x4plus.onnx"
+  echo "Installed ONNX photo model"
+else
+  echo "ONNX photo model already present"
+fi
+
+if [[ ! -f "$MODEL_DIR/realesrgan-x4plus-anime.onnx" ]]; then
+  download "$ONNX_ANIME_URL" "$MODEL_DIR/realesrgan-x4plus-anime.onnx"
+  echo "Installed ONNX anime model"
+else
+  echo "ONNX anime model already present"
 fi
 
 ls -lh "$BIN_DIR" "$MODEL_DIR"

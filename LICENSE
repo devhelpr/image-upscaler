@@ -24,3 +24,5 @@ This application bundles third-party components with their own licenses:
 
 - Real-ESRGAN model weights — BSD-3-Clause (xinntao/Real-ESRGAN)
 - upscayl-bin NCNN sidecar — GNU AGPL-3.0 (upscayl/upscayl-ncnn)
+- ONNX Runtime (via `ort`) — MIT
+- ONNX Real-ESRGAN exports used for CPU fallback — BSD-3-Clause / community exports from Hugging Face

@@ -2,8 +2,10 @@ use tauri::Emitter;
 use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
 
+use super::onnx_cpu::run_onnx_cpu;
 use super::paths::{ensure_parent, model_dir};
-use super::types::{UpscaleProgress, UpscaleRequest};
+use super::resize::resize_file;
+use super::types::{ResizeFilter, UpscaleProgress, UpscaleRequest};
 
 pub async fn run_ai_upscale(
     app: &tauri::AppHandle,
@@ -94,17 +96,75 @@ pub async fn run_ai_upscale(
         }
     }
 
-    if status_code.unwrap_or(1) != 0 || !output.is_file() {
-        return Err(map_gpu_error(&stderr, &stdout));
+    if status_code.unwrap_or(1) == 0 && output.is_file() {
+        emit(
+            app,
+            &request.input_path,
+            "done",
+            format!("Saved {}", output.display()),
+        );
+        return Ok(output_str);
     }
 
+    let gpu_failed = is_gpu_error(&stderr, &stdout);
+    if !gpu_failed {
+        return Err(map_upscale_error(&stderr, &stdout));
+    }
+
+    let _ = std::fs::remove_file(&output);
     emit(
         app,
         &request.input_path,
-        "done",
-        format!("Saved {}", output.display()),
+        "running",
+        "GPU unavailable — falling back to ONNX CPU (Real-ESRGAN)…",
     );
-    Ok(output_str)
+
+    let models_dir = models.clone();
+    let req = request.clone();
+    let onnx_result = tauri::async_runtime::spawn_blocking(move || run_onnx_cpu(&models_dir, &req))
+        .await
+        .map_err(|e| format!("ONNX CPU task failed: {e}"))?;
+
+    match onnx_result {
+        Ok(path) => {
+            emit(
+                app,
+                &request.input_path,
+                "done",
+                format!("Saved {path} (ONNX CPU)"),
+            );
+            Ok(path)
+        }
+        Err(onnx_err) => {
+            emit(
+                app,
+                &request.input_path,
+                "running",
+                format!("ONNX CPU failed ({onnx_err}) — falling back to Lanczos…"),
+            );
+            let input_path = request.input_path.clone();
+            let output_path = output.clone();
+            let scale = request.scale;
+            tauri::async_runtime::spawn_blocking(move || {
+                resize_file(
+                    std::path::Path::new(&input_path),
+                    &output_path,
+                    scale,
+                    ResizeFilter::Lanczos,
+                )
+            })
+            .await
+            .map_err(|e| format!("Lanczos fallback task failed: {e}"))??;
+
+            emit(
+                app,
+                &request.input_path,
+                "done",
+                format!("Saved {} (Lanczos CPU)", output.display()),
+            );
+            Ok(output_str)
+        }
+    }
 }
 
 fn emit(app: &tauri::AppHandle, input_path: &str, status: &str, message: impl Into<String>) {
@@ -118,16 +178,19 @@ fn emit(app: &tauri::AppHandle, input_path: &str, status: &str, message: impl In
     );
 }
 
-fn map_gpu_error(stderr: &str, stdout: &str) -> String {
+fn is_gpu_error(stderr: &str, stdout: &str) -> bool {
     let combined = format!("{stderr}\n{stdout}").to_lowercase();
-    if combined.contains("vulkan")
+    combined.contains("vulkan")
         || combined.contains("vkcreate")
+        || combined.contains("vk_")
         || combined.contains("failed to create gpu")
         || combined.contains("no vulkan")
         || combined.contains("moltenvk")
-    {
-        return "No Vulkan/Metal GPU found, or the graphics driver is outdated. Update your GPU drivers and try again.".into();
-    }
+        || combined.contains("invalid gpu")
+        || combined.contains("gpu device")
+}
+
+fn map_upscale_error(stderr: &str, stdout: &str) -> String {
     let detail = [stderr.trim(), stdout.trim()]
         .into_iter()
         .find(|s| !s.is_empty())

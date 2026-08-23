@@ -28,3 +28,4 @@ dist-ssr
 src-tauri/binaries/realesrgan-ncnn-vulkan-*
 src-tauri/resources/models/*.bin
 src-tauri/resources/models/*.param
+src-tauri/resources/models/*.onnx
