@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tauri::path::BaseDirectory;
 use tauri::Manager;
@@ -37,7 +37,29 @@ pub fn model_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     ))
 }
 
-pub fn ensure_parent(path: &std::path::Path) -> Result<(), String> {
+/// Paths safe to pass to external processes (e.g. the NCNN sidecar).
+///
+/// On Windows, Tauri/Rust often resolve resources as `\\?\C:\...`. Sidecars that
+/// join paths with C-style string concat treat the leading `\\` poorly, leaving a
+/// relative `?\C:\...` that resolves against the process CWD and fails to open.
+pub fn path_for_external(path: &Path) -> String {
+    let simplified = dunce::simplified(path).to_string_lossy().into_owned();
+    strip_windows_verbatim_prefix(&simplified)
+}
+
+fn strip_windows_verbatim_prefix(s: &str) -> String {
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else if let Some(rest) = s.strip_prefix("//?/") {
+        rest.to_string()
+    } else {
+        s.to_string()
+    }
+}
+
+pub fn ensure_parent(path: &Path) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("Could not create output directory: {e}"))?;

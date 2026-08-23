@@ -1794,6 +1794,7 @@ dependencies = [
 name = "image-upscaler"
 version = "0.1.1"
 dependencies = [
+ "dunce",
  "fast_image_resize",
  "image",
  "ndarray",

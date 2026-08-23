@@ -19,6 +19,7 @@ tauri-plugin-dialog = "2"
 tauri-plugin-shell = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+dunce = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 fast_image_resize = "5"
 ort = "2.0.0-rc.10"

@@ -1,17 +1,22 @@
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Mutex;
 
 use serde::Serialize;
 use tauri::Manager;
 
-use super::paths::model_dir;
-use super::sidecar::is_gpu_error;
+use super::paths::{model_dir, path_for_external};
+
+/// Preferred Vulkan device chosen during the startup probe (dual-GPU laptops).
+#[derive(Default)]
+pub struct PreferredGpu(pub Mutex<Option<i32>>);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GpuStatus {
     pub available: bool,
     pub device_name: Option<String>,
+    pub device_index: Option<i32>,
     pub message: String,
 }
 
@@ -23,6 +28,7 @@ pub async fn probe_gpu(app: &tauri::AppHandle) -> GpuStatus {
             return GpuStatus {
                 available: false,
                 device_name: None,
+                device_index: None,
                 message: e,
             };
         }
@@ -34,6 +40,7 @@ pub async fn probe_gpu(app: &tauri::AppHandle) -> GpuStatus {
             return GpuStatus {
                 available: false,
                 device_name: None,
+                device_index: None,
                 message: e,
             };
         }
@@ -48,6 +55,7 @@ pub async fn probe_gpu(app: &tauri::AppHandle) -> GpuStatus {
         return GpuStatus {
             available: false,
             device_name: None,
+            device_index: None,
             message: e,
         };
     }
@@ -61,11 +69,11 @@ pub async fn probe_gpu(app: &tauri::AppHandle) -> GpuStatus {
         Command::new(&sidecar_owned)
             .args([
                 "-i",
-                input_owned.to_str().unwrap_or_default(),
+                &path_for_external(&input_owned),
                 "-o",
-                output_owned.to_str().unwrap_or_default(),
+                &path_for_external(&output_owned),
                 "-m",
-                models_owned.to_str().unwrap_or_default(),
+                &path_for_external(&models_owned),
                 "-n",
                 "realesrgan-x4plus",
                 "-z",
@@ -89,6 +97,7 @@ pub async fn probe_gpu(app: &tauri::AppHandle) -> GpuStatus {
             return GpuStatus {
                 available: false,
                 device_name: None,
+                device_index: None,
                 message: format!("Could not start GPU probe: {e}"),
             };
         }
@@ -97,6 +106,7 @@ pub async fn probe_gpu(app: &tauri::AppHandle) -> GpuStatus {
             return GpuStatus {
                 available: false,
                 device_name: None,
+                device_index: None,
                 message: format!("GPU probe task failed: {e}"),
             };
         }
@@ -105,18 +115,28 @@ pub async fn probe_gpu(app: &tauri::AppHandle) -> GpuStatus {
     let stderr = String::from_utf8_lossy(&output_result.stderr);
     let stdout = String::from_utf8_lossy(&output_result.stdout);
     let combined = format!("{stderr}\n{stdout}");
-    let device_name = parse_gpu_device_name(&combined);
+    let selected = select_gpu_device(&combined);
     let wrote_output = output.is_file();
     let exit_ok = output_result.status.success();
-    let gpu_failed = is_gpu_error(&stderr, &stdout);
+    let gpu_failed = is_hard_gpu_init_failure(&combined);
 
     cleanup(&input, &output);
 
-    if let Some(name) = device_name.clone() {
+    let device_index = selected.as_ref().map(|(idx, _)| *idx);
+    let device_name = selected.as_ref().map(|(_, name)| name.clone());
+
+    if let Some(state) = app.try_state::<PreferredGpu>() {
+        if let Ok(mut slot) = state.0.lock() {
+            *slot = device_index;
+        }
+    }
+
+    if let Some((idx, name)) = &selected {
         if !gpu_failed {
             return GpuStatus {
                 available: true,
                 device_name: Some(name.clone()),
+                device_index: Some(*idx),
                 message: format!("GPU ready ({name})"),
             };
         }
@@ -126,6 +146,7 @@ pub async fn probe_gpu(app: &tauri::AppHandle) -> GpuStatus {
         return GpuStatus {
             available: true,
             device_name: device_name.clone(),
+            device_index,
             message: device_name
                 .map(|n| format!("GPU ready ({n})"))
                 .unwrap_or_else(|| "GPU ready".into()),
@@ -136,6 +157,7 @@ pub async fn probe_gpu(app: &tauri::AppHandle) -> GpuStatus {
         return GpuStatus {
             available: false,
             device_name: None,
+            device_index: None,
             message: "No Vulkan/Metal GPU detected".into(),
         };
     }
@@ -148,8 +170,23 @@ pub async fn probe_gpu(app: &tauri::AppHandle) -> GpuStatus {
     GpuStatus {
         available: false,
         device_name: None,
+        device_index: None,
         message: format!("GPU probe failed (status {}): {detail}", output_result.status),
     }
+}
+
+fn is_hard_gpu_init_failure(log: &str) -> bool {
+    let combined = log.to_lowercase();
+    combined.contains("failed to create gpu")
+        || combined.contains("invalid gpu device")
+        || combined.contains("invalid gpu")
+        || combined.contains("vkcreateinstance failed")
+        || combined.contains("vkcreatedevice failed")
+        || combined.contains("no vulkan")
+        || combined.contains("cannot find a compatible vulkan")
+        || combined.contains("errorkernel")
+        || combined.contains("vk_error_incompatible_driver")
+        || combined.contains("vk_error_initialization_failed")
 }
 
 fn resolve_sidecar_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -180,7 +217,7 @@ fn resolve_sidecar_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 
     for path in &candidates {
         if path.is_file() {
-            return Ok(path.clone());
+            return Ok(dunce::simplified(path).to_path_buf());
         }
     }
 
@@ -234,8 +271,17 @@ fn cleanup(input: &std::path::Path, output: &std::path::Path) {
     let _ = std::fs::remove_file(output);
 }
 
-/// Parse lines like `[0 Apple M2 Pro]  queueC=...`
-fn parse_gpu_device_name(log: &str) -> Option<String> {
+#[derive(Debug, Clone)]
+struct GpuDevice {
+    index: i32,
+    name: String,
+}
+
+/// Parse lines like `[0 Apple M2 Pro]  queueC=...` and prefer a discrete GPU
+/// over an integrated one on dual-GPU Windows laptops.
+pub fn select_gpu_device(log: &str) -> Option<(i32, String)> {
+    let mut devices: Vec<GpuDevice> = Vec::new();
+
     for line in log.lines() {
         let lower = line.to_lowercase();
         if !(lower.contains("queuec=") || lower.contains("fp16-p/s")) {
@@ -248,14 +294,87 @@ fn parse_gpu_device_name(log: &str) -> Option<String> {
             continue;
         };
         let inner = line[start + 1..start + end].trim();
-        let name = inner
-            .split_once(|c: char| c.is_whitespace())
-            .map(|(_, rest)| rest.trim())
-            .filter(|s| !s.is_empty())
-            .unwrap_or(inner);
-        if !name.is_empty() && !name.eq_ignore_ascii_case("cpu") {
-            return Some(name.to_string());
+        let (index_str, name_part) = match inner.split_once(|c: char| c.is_whitespace()) {
+            Some((idx, rest)) => (idx, rest.trim()),
+            None => continue,
+        };
+        let Ok(index) = index_str.parse::<i32>() else {
+            continue;
+        };
+        if name_part.is_empty() || name_part.eq_ignore_ascii_case("cpu") {
+            continue;
         }
+        if devices.iter().any(|d| d.index == index) {
+            continue;
+        }
+        devices.push(GpuDevice {
+            index,
+            name: name_part.to_string(),
+        });
     }
-    None
+
+    if devices.is_empty() {
+        return None;
+    }
+
+    devices.sort_by_key(|d| (gpu_preference_rank(&d.name), d.index));
+    let best = devices.into_iter().next()?;
+    Some((best.index, best.name))
+}
+
+fn gpu_preference_rank(name: &str) -> i32 {
+    let lower = name.to_lowercase();
+    // Prefer discrete / high-performance adapters over iGPUs.
+    if lower.contains("nvidia")
+        || lower.contains("geforce")
+        || lower.contains("quadro")
+        || lower.contains("rtx ")
+        || lower.contains("gtx ")
+    {
+        return 0;
+    }
+    if lower.contains("radeon") || lower.contains("amd") {
+        return 1;
+    }
+    if lower.contains("arc") {
+        return 2;
+    }
+    if lower.contains("intel") || lower.contains("iris") || lower.contains("uhd") {
+        return 10;
+    }
+    5
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::paths::path_for_external;
+    use std::path::PathBuf;
+
+    #[test]
+    fn prefers_nvidia_over_intel() {
+        let log = r#"
+[0 Intel(R) Iris(R) Xe Graphics]  queueC=0[1]  queueG=0[1]  queueT=0[1]
+[0 Intel(R) Iris(R) Xe Graphics]  fp16-p/s/a=1/1/1  int8-p/s/a=1/1/1
+[1 NVIDIA GeForce GTX 1650 with Max-Q Design]  queueC=2[8]  queueG=0[16]  queueT=1[2]
+[1 NVIDIA GeForce GTX 1650 with Max-Q Design]  fp16-p/s/a=1/1/1  int8-p/s/a=1/1/1
+"#;
+        let (idx, name) = select_gpu_device(log).expect("device");
+        assert_eq!(idx, 1);
+        assert!(name.contains("NVIDIA"));
+    }
+
+    #[test]
+    fn strips_windows_verbatim_prefix() {
+        let raw = PathBuf::from(r"\\?\C:\Users\test\AppData\Local\Image Upscaler\resources\models");
+        let simplified = path_for_external(&raw);
+        assert!(
+            !simplified.contains(r"\\?\"),
+            "expected no verbatim prefix, got {simplified}"
+        );
+        assert!(
+            simplified.contains("resources") && simplified.contains("models"),
+            "unexpected path: {simplified}"
+        );
+    }
 }

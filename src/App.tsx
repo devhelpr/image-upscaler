@@ -28,6 +28,7 @@ interface ProgressPayload {
 interface GpuStatus {
   available: boolean;
   deviceName: string | null;
+  deviceIndex?: number | null;
   message: string;
 }
 

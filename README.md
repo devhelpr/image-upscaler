@@ -2,6 +2,8 @@
 
 Desktop app for **2× / 4×** image upscaling. AI uses Real-ESRGAN via a bundled NCNN/Vulkan sidecar (no Python or CUDA). If the GPU path fails, it falls back to **ONNX Runtime on CPU**. Standard mode uses Lanczos or Bicubic in Rust.
 
+The app was build with AI and uses Tauri (React/Rust). The goal was to create a simple, lightweight, and fast image upscaler that could be used on windows and MacOS with a GPU but with CPU fallback. This to prevent using a subscription service for image upscaling.
+
 | Platform | Package |
 | --- | --- |
 | Windows | NSIS installer (`.exe`) |

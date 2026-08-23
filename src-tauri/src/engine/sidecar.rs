@@ -1,9 +1,11 @@
 use tauri::Emitter;
+use tauri::Manager;
 use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
 
+use super::gpu::PreferredGpu;
 use super::onnx_cpu::run_onnx_cpu;
-use super::paths::{ensure_parent, model_dir};
+use super::paths::{ensure_parent, model_dir, path_for_external};
 use super::resize::resize_file;
 use super::types::{ResizeFilter, UpscaleProgress, UpscaleRequest};
 
@@ -21,7 +23,7 @@ pub async fn run_ai_upscale(
     let models = model_dir(app)?;
     let model_name = request.ai_model_name();
     let scale = request.scale.to_string();
-    let output_str = output.to_string_lossy().to_string();
+    let output_str = path_for_external(&output);
 
     if request.force_cpu {
         emit(
@@ -40,8 +42,9 @@ pub async fn run_ai_upscale(
         format!("AI upscale ({model_name}, {scale}×)…"),
     );
 
-    let input_str = input.to_string_lossy().to_string();
-    let models_str = models.to_string_lossy().to_string();
+    let input_str = path_for_external(&input);
+    let models_str = path_for_external(&models);
+    let gpu_id_str = preferred_gpu_id(app).map(|id| id.to_string());
 
     let sidecar = app
         .shell()
@@ -52,26 +55,32 @@ pub async fn run_ai_upscale(
             )
         })?;
 
+    let mut args = vec![
+        "-i".into(),
+        input_str.clone(),
+        "-o".into(),
+        output_str.clone(),
+        "-m".into(),
+        models_str.clone(),
+        "-n".into(),
+        model_name.to_string(),
+        "-z".into(),
+        "4".into(),
+        "-s".into(),
+        scale.clone(),
+        "-t".into(),
+        "0".into(),
+        "-f".into(),
+        "png".into(),
+        "-v".into(),
+    ];
+    if let Some(id) = &gpu_id_str {
+        args.push("-g".into());
+        args.push(id.clone());
+    }
+
     let (mut rx, _child) = sidecar
-        .args([
-            "-i",
-            &input_str,
-            "-o",
-            &output_str,
-            "-m",
-            &models_str,
-            "-n",
-            model_name,
-            "-z",
-            "4",
-            "-s",
-            &scale,
-            "-t",
-            "0",
-            "-f",
-            "png",
-            "-v",
-        ])
+        .args(args)
         .spawn()
         .map_err(|e| format!("Failed to start upscaler: {e}"))?;
 
@@ -117,18 +126,23 @@ pub async fn run_ai_upscale(
         return Ok(output_str);
     }
 
-    if !is_gpu_error(&stderr, &stdout) {
+    if !should_fallback_to_cpu(&stderr, &stdout) {
         return Err(map_upscale_error(&stderr, &stdout));
     }
 
     let _ = std::fs::remove_file(&output);
-    emit(
-        app,
-        &request.input_path,
-        "running",
-        "GPU unavailable — falling back to ONNX CPU (Real-ESRGAN)…",
-    );
+    let fallback_msg = if is_model_open_error(&stderr, &stdout) {
+        "Model path issue — falling back to ONNX CPU (Real-ESRGAN)…"
+    } else {
+        "GPU unavailable — falling back to ONNX CPU (Real-ESRGAN)…"
+    };
+    emit(app, &request.input_path, "running", fallback_msg);
     run_cpu_path(app, request, &models, &output, &output_str, false).await
+}
+
+fn preferred_gpu_id(app: &tauri::AppHandle) -> Option<i32> {
+    app.try_state::<PreferredGpu>()
+        .and_then(|state| state.0.lock().ok().and_then(|g| *g))
 }
 
 async fn run_cpu_path(
@@ -209,6 +223,11 @@ fn emit(app: &tauri::AppHandle, input_path: &str, status: &str, message: impl In
     );
 }
 
+/// True when the NCNN/Vulkan path failed in a way that CPU AI may still succeed.
+pub fn should_fallback_to_cpu(stderr: &str, stdout: &str) -> bool {
+    is_gpu_error(stderr, stdout) || is_model_open_error(stderr, stdout)
+}
+
 pub fn is_gpu_error(stderr: &str, stdout: &str) -> bool {
     let combined = format!("{stderr}\n{stdout}").to_lowercase();
     // Match concrete init failures only — bare "vulkan"/"moltenvk" can appear in
@@ -223,6 +242,13 @@ pub fn is_gpu_error(stderr: &str, stdout: &str) -> bool {
         || combined.contains("errorkernel")
         || combined.contains("vk_error_incompatible_driver")
         || combined.contains("vk_error_initialization_failed")
+}
+
+fn is_model_open_error(stderr: &str, stdout: &str) -> bool {
+    let combined = format!("{stderr}\n{stdout}").to_lowercase();
+    // Windows `\\?\` path mangling and missing model packs both surface this way.
+    combined.contains("failed to open")
+        && (combined.contains(".param") || combined.contains(".bin") || combined.contains("models"))
 }
 
 fn map_upscale_error(stderr: &str, stdout: &str) -> String {
