@@ -73,3 +73,5 @@ App source in this repository is for the Tauri/React wrapper.
 - Commit, tag: git tag v0.1.1 && git push origin v0.1.1
 - CI builds → draft release with the Windows .exe (and macOS .dmg)
 - Publish the release; users download and run the installer
+
+- On mac OS after installing : xattr -cr "/Applications/Image Upscaler.app"
