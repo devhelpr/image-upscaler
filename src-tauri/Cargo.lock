@@ -1792,7 +1792,7 @@ dependencies = [
 
 [[package]]
 name = "image-upscaler"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "dunce",
  "fast_image_resize",
